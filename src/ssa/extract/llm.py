@@ -45,7 +45,11 @@ know about from elsewhere.
 2. Every triple must include a `span` that is a verbatim, character-for-character \
 quote copied from the source text. It will be checked programmatically against the \
 source, and any triple whose span does not appear literally in the source is discarded.
-3. Keep spans short — one or two sentences containing the claim.
+3. Keep spans short — one or two sentences containing the claim. Do not tidy the \
+quote: keep cross-references such as "(See above)" or "[see Warnings and \
+Precautions (5.1)]", odd spacing, and punctuation exactly as they appear. If you \
+want to leave a cross-reference out, end the span before it instead of deleting \
+it from the middle or end of a sentence.
 4. If the source text states no interaction, return an empty list. An empty result \
 is a correct and expected answer.
 5. Assign `severity` by clinical consequence and `evidence_grade` by strength of \

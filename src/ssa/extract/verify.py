@@ -16,6 +16,14 @@ from ssa.models import QuarantinedTriple
 
 _WS = re.compile(r"\s+")
 
+# openFDA flattens SPL XML to text by joining element contents with a space. When
+# a closing period sits inside its own markup element (FDA labels do this, e.g.
+# `reported <content styleCode="italics">.</content>`), the flattened text reads
+# "reported ." and a correct verbatim quote fails. Only whitespace is removed:
+# every character other than whitespace must still match, in order.
+_SPACE_BEFORE_CLOSER = re.compile(r"\s+([.,;:!?)\]])")
+_SPACE_AFTER_OPENER = re.compile(r"([(\[])\s+")
+
 # Typographic characters that FDA and NIH source text uses and that a model
 # routinely reproduces as its ASCII equivalent. Folding these is not leniency
 # about content — the words must still match exactly.
@@ -39,7 +47,9 @@ def collapse_for_comparison(text: str) -> str:
     folded = unicodedata.normalize("NFKC", text)
     for fancy, plain in _TYPOGRAPHIC.items():
         folded = folded.replace(fancy, plain)
-    return _WS.sub(" ", folded).strip()
+    collapsed = _WS.sub(" ", folded).strip()
+    collapsed = _SPACE_BEFORE_CLOSER.sub(r"\1", collapsed)
+    return _SPACE_AFTER_OPENER.sub(r"\1", collapsed)
 
 
 def span_appears_in(span: str, source_text: str) -> bool:
