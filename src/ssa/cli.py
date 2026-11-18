@@ -7,6 +7,7 @@ import argparse
 from sqlalchemy import select
 
 from ssa.analyze.engine import analyze_stack
+from ssa.analyze.timing import load_timing_rules
 from ssa.bootstrap import enrich_drug_aliases
 from ssa.config import Settings
 from ssa.connectors.ods import load_nutrient_synonyms, load_upper_limits
@@ -62,6 +63,8 @@ def cmd_seed(args: argparse.Namespace) -> int:
         )
         for old, new in report.merged:
             print(f"  merged {old} -> {new}")
+        timing = load_timing_rules(session, args.timing)
+        print(f"Loaded {timing} new timing rules.")
     finally:
         session.close()
     return 0
@@ -359,6 +362,7 @@ def main() -> int:
     seed.add_argument("--csv", default="data/upper_limits.csv")
     seed.add_argument("--synonyms", default="data/nutrient_synonyms.csv")
     seed.add_argument("--registry", default="data/supplement_registry.csv")
+    seed.add_argument("--timing", default="data/timing_rules.csv")
     seed.set_defaults(func=cmd_seed)
 
     enrich = subparsers.add_parser("enrich", help="Add RxNorm brand names and salt forms")

@@ -1,5 +1,7 @@
+import pytest
+
 from ssa.analyze.findings import FindingKind
-from ssa.analyze.timing import check_timing, seed_timing_rule
+from ssa.analyze.timing import check_timing, load_timing_rules, seed_timing_rule
 from ssa.models import EntityKind, Severity
 from ssa.registry import get_or_create_entity
 
@@ -65,3 +67,34 @@ def test_single_entity_produces_no_finding(session):
     calcium, _ = seed(session)
 
     assert check_timing(session, [calcium.id]) == []
+
+
+def test_curated_timing_rules_load_and_fire(session):
+    for kind, name in [
+        (EntityKind.DRUG, "Levothyroxine"), (EntityKind.DRUG, "Ciprofloxacin"),
+        (EntityKind.DRUG, "Alendronate"), (EntityKind.NUTRIENT, "Calcium"),
+        (EntityKind.NUTRIENT, "Iron"), (EntityKind.NUTRIENT, "Zinc"),
+        (EntityKind.NUTRIENT, "Magnesium"),
+    ]:
+        get_or_create_entity(session, kind, name)
+    session.commit()
+
+    assert load_timing_rules(session, "data/timing_rules.csv") == 7
+    assert load_timing_rules(session, "data/timing_rules.csv") == 0  # idempotent
+
+    ids = {e: get_or_create_entity(session, k, e).id for k, e in [
+        (EntityKind.DRUG, "Alendronate"), (EntityKind.NUTRIENT, "Calcium")]}
+    (finding,) = check_timing(session, list(ids.values()))
+    assert finding.title.endswith("by 30 minutes")
+    assert "one-half hour" in finding.detail
+
+
+def test_timing_rule_naming_an_unknown_entity_is_an_error(session, tmp_path):
+    path = tmp_path / "t.csv"
+    path.write_text(
+        "entity_a,entity_b,separation_hours,quote,source_url\n"
+        "Nothing,Else,4,q,https://example.test\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unknown entity"):
+        load_timing_rules(session, path)

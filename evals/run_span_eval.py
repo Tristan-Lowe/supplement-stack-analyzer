@@ -6,6 +6,8 @@ Two modes:
             (stored evidence plus span-failure quarantine) against today's label
             text, with the verifier as it is now. No API call, no database write.
 
+  timing    Free. Checks each curated timing-rule quote against its live label.
+
   extract   Paid. Fetches the label sections of each drug, de-duplicates them the
             way `ssa ingest` does, runs the production extraction prompt and model,
             and verifies every span. Nothing is written to the database. Prints the
@@ -124,6 +126,12 @@ def cmd_extract(args: argparse.Namespace) -> int:
 
         drug_stats = {"sections": len(unique), "triples": 0, "verified": 0}
         for section in unique:
+            price_in, price_out = PRICES.get(model, (0.0, 0.0))
+            spent = total_in / 1e6 * price_in + total_out / 1e6 * price_out
+            if spent >= args.max_cost:
+                print(f"Stopping: ${spent:.3f} spent, cap is ${args.max_cost:.2f}")
+                report["stopped_at_cap"] = True
+                break
             response = client.messages.parse(
                 model=model,
                 max_tokens=MAX_TOKENS,
@@ -166,6 +174,28 @@ def cmd_extract(args: argparse.Namespace) -> int:
     return 0 if total_triples == total_verified else 1
 
 
+def cmd_timing(args: argparse.Namespace) -> int:
+    """Check every curated timing-rule quote against its live label. Free."""
+    import csv
+
+    failed = 0
+    with open(args.csv, newline="", encoding="utf-8") as handle:
+        rows = list(csv.DictReader(handle))
+    for row in rows:
+        query = parse_qs(urlparse(row["source_url"]).query)["search"][0]
+        result = requests.get(
+            f"{OPENFDA_BASE}/drug/label.json", params={"search": query}, timeout=30
+        ).json()["results"][0]
+        text = "\n\n".join(
+            result.get("drug_interactions", []) + result.get("dosage_and_administration", [])
+        )
+        ok = span_appears_in(row["quote"], text)
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} {row['entity_a']} + {row['entity_b']}")
+    print(f"timing quotes: {len(rows) - failed}/{len(rows)} verified")
+    return 0 if failed == 0 else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -173,8 +203,11 @@ def main(argv: list[str] | None = None) -> int:
     extract = sub.add_parser("extract")
     extract.add_argument("drugs", nargs="+")
     extract.add_argument("--out")
+    extract.add_argument("--max-cost", type=float, default=1.50, help="USD; stop before exceeding")
+    timing = sub.add_parser("timing")
+    timing.add_argument("--csv", default="data/timing_rules.csv")
     args = parser.parse_args(argv)
-    return cmd_recheck(args) if args.mode == "recheck" else cmd_extract(args)
+    return {"recheck": cmd_recheck, "extract": cmd_extract, "timing": cmd_timing}[args.mode](args)
 
 
 if __name__ == "__main__":
