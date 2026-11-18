@@ -139,7 +139,8 @@ says when it was last measured.
 
 | | Result | How it was measured |
 |---|---|---|
-| Span verification, every stored quote vs today's live FDA label | **260 / 261** (the 1 is a real model edit, correctly rejected) | `python -m evals.run_span_eval recheck`, 2026-11-18 |
+| Every published quote re-verified against today's live FDA label | **258 / 258** (12 more cite labels openFDA has since withdrawn) | `python -m evals.run_span_eval recheck`, 2026-11-18 |
+| Quarantined span failures after the verifier fix | 2 of 3 recovered; the third is a real model edit and stays rejected | same run |
 | Timing-rule quotes vs live label | **7 / 7** | `python -m evals.run_span_eval timing`, 2026-11-18 |
 | Entity resolution, hand-written gold set | **144 / 144**, 0 wrong | `evals/run_resolution_eval.py`, CI gate |
 | Entity resolution, held out: 105 names from real NIH DSLD labels | 50 resolved, **0 wrong** | [`evals/HELDOUT.md`](evals/HELDOUT.md) v2 |
