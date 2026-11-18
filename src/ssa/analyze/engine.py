@@ -65,8 +65,7 @@ def _summarize(
     # Saying only "1 compound" to someone who typed two lines reads like we dropped one.
     identified_entries = items_count - len(unresolved)
     if items_count and identified_entries > resolved_count:
-        entry_word = "entries" if identified_entries != 1 else "entry"
-        lead = lead.rstrip(".") + f", from {identified_entries} {entry_word} entered."
+        lead = lead.rstrip(".") + f", named by {identified_entries} of your entries."
 
     if unresolved:
         one = len(unresolved) == 1

@@ -47,6 +47,11 @@ def lookup_drug(name: str) -> DrugConcept | None:
         return None
     if not ids:
         return None
+    if len(set(ids)) > 1:
+        # Several concepts for one name is an ambiguity signal. Taking the first
+        # would turn it into a confident guess, so the name stays unidentified.
+        logger.warning("RxNorm returned %d concepts for %r; not guessing", len(set(ids)), name)
+        return None
     rxcui = ids[0]
 
     try:

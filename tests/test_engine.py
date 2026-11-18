@@ -126,3 +126,11 @@ def test_disclaimer_is_always_present(session):
 def test_summary_verb_agrees_with_one_unidentified_item(session):
     report = analyze_stack(session, "flibbertigibbet")
     assert "1 item could not be identified and was not checked." in report.summary
+
+
+def test_summary_counts_entries_that_name_the_same_compound():
+    from ssa.analyze.engine import _summarize  # noqa: PLC0415
+
+    text = _summarize([], resolved_count=1, unresolved=["multivitamin"], items_count=3)
+    assert "named by 2 of your entries" in text
+    assert "1 item could not be identified" in text

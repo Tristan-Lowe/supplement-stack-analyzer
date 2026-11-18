@@ -43,3 +43,16 @@ def test_lookup_drug_returns_none_on_server_error():
     responses.add(responses.GET, f"{RXNORM_BASE}/rxcui.json", status=500)
 
     assert lookup_drug("aspirin") is None
+
+
+@responses.activate
+def test_lookup_drug_refuses_to_pick_between_several_concepts():
+    """Plan two Task 2 Step 7: ids[0] used to hide an ambiguity."""
+    responses.add(
+        responses.GET,
+        f"{RXNORM_BASE}/rxcui.json",
+        json={"idGroup": {"rxnormId": ["111", "222"]}},
+        status=200,
+    )
+
+    assert lookup_drug("ambiguous name") is None

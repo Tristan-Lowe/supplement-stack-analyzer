@@ -3,9 +3,10 @@
 [![ci](https://github.com/Tristan-Lowe/supplement-stack-analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/Tristan-Lowe/supplement-stack-analyzer/actions/workflows/ci.yml)
 
 Finds interactions, redundancies, upper-limit breaches, and timing conflicts across
-everything a person takes — supplements **and** prescriptions.
+everything a person takes: supplements **and** prescriptions.
 
-**Try it:** [stackanalyzer.vercel.app](https://stackanalyzer.vercel.app) — paste a stack, get cited findings.
+**Try it:** [stackanalyzer.vercel.app](https://stackanalyzer.vercel.app). Paste a stack, get cited findings.
+**Demo script (90 s):** [`docs/DEMO.md`](docs/DEMO.md).
 
 Most people who take supplements take several at once, often alongside medication,
 with no check on whether those compounds fight each other. The failure modes are
@@ -20,7 +21,7 @@ reliable check today is a pharmacist, and most people never ask one.
 
 **The NLM discontinued its free Drug Interaction API in January 2024**, with no
 replacement. RxNorm name normalization survives; the interaction endpoints are gone,
-and that data now sits behind DrugBank and Natural Medicines — both commercial.
+and that data now sits behind DrugBank and Natural Medicines, both commercial.
 
 The *primary sources*, however, are all still free and public:
 
@@ -31,7 +32,7 @@ The *primary sources*, however, are all still free and public:
 | [NIH ODS](https://ods.od.nih.gov/) | Per-nutrient monographs and tolerable upper intake levels |
 | [RxNorm / RxNav](https://rxnav.nlm.nih.gov/) | Drug name normalization, RxCUI identifiers |
 
-So the structured, free supplement–drug interaction layer no longer exists — which is
+So the structured, free supplement–drug interaction layer no longer exists, which is
 why every free checker out there is thin. Rebuilding that layer by extracting it from
 primary sources is the actual product.
 
@@ -48,7 +49,7 @@ deterministic database lookup.
 That single constraint buys three things at once:
 
 - **Auditability.** Every stored claim carries a verbatim source span, verified
-  programmatically before storage. No span, no triple — enforced at the gate, not by
+  programmatically before storage. No span, no triple, enforced at the gate, not by
   convention.
 - **Cost.** The expensive model work happens offline in batch. A user request costs
   a database query.
@@ -61,20 +62,26 @@ That single constraint buys three things at once:
 
 ```mermaid
 graph TD
-    subgraph BUILD["Build time — offline batch"]
-        A["Sources<br/>openFDA · DSLD · ODS · RxNorm"] --> B["Entity registry<br/>RxCUI · UNII · DSLD ids"]
-        A --> C["LLM extraction<br/>schema-enforced triples"]
-        C --> D["Span verification<br/>verbatim, programmatic"]
-        D --> E["Validation gates<br/>dedup · conflict · confidence"]
+    subgraph BUILD["Build time: offline, one-time cost per label"]
+        A["Sources<br/>openFDA labels · NIH DSLD · NIH ODS · RxNorm · RxClass"] --> B["Entity registry<br/>755 entities · 2,571 aliases · 30 drug classes"]
+        A --> C["LLM extraction, Haiku 4.5<br/>schema-enforced triples"]
+        C --> D{"Span verification<br/>quote must appear in the label"}
+        D -- fails --> G["Quarantine<br/>never silently dropped"]
+        D -- passes --> E["Validation gates<br/>resolve · dedup · conflict records"]
         B --> E
-        E --> F[("Postgres")]
-        E --> G["Quarantine<br/>never silently dropped"]
+        E -- unresolved --> G
+        E --> R["Review<br/>audit trail on every row"]
+        R --> F[("Postgres, Neon")]
     end
-    subgraph RUN["Request time — no LLM"]
-        H["Stack input"] --> I["Entity resolution<br/>exact → salt-strip → fuzzy"]
-        I --> J["Analysis engine<br/>4 deterministic checks"]
-        F --> J
-        J --> K["Ranked findings<br/>+ citations"]
+    subgraph SHIP["Deploy"]
+        F --> S["build_site.py<br/>exports PUBLISHED rows only"]
+        S --> J2["JSON snapshot<br/>shipped inside the function"]
+    end
+    subgraph RUN["Request time: no LLM, no database credential"]
+        H["Pasted stack"] --> I["Parse + resolve<br/>exact, salt-strip, guarded fuzzy"]
+        I --> J["4 deterministic checks<br/>pairwise incl. class · redundancy · upper limits · timing"]
+        J2 --> J
+        J --> K["Ranked findings<br/>each with a verbatim cited quote"]
     end
 ```
 
@@ -87,7 +94,7 @@ The analysis engine runs four independent checks: **pairwise** interaction looku
 ## Design decisions, and why
 
 **Interaction detection is a lookup, never a generation.** Pure runtime RAG was
-considered and rejected. Its failure mode is a *silent miss* — retrieval comes back
+considered and rejected. Its failure mode is a *silent miss*: retrieval comes back
 empty and the tool reports a confident all-clear. That is the worst possible outcome
 for a safety tool, and it is invisible in testing.
 
@@ -95,9 +102,11 @@ for a safety tool, and it is invisible in testing.
 compounds we could identify."* Those are different claims, and the difference is the
 entire ethical and legal posture of the product.
 
-**Units are never converted.** If a dose is reported in mcg and the published limit is
-in mg, the check is skipped and reported as unassessed. A wrong mcg↔IU conversion
-would produce a false all-clear on a toxicity ceiling — worse than no answer.
+**Units are converted only where the factor is exact.** Vitamin D has one (40 IU =
+1 mcg), so "Vitamin D 5000 IU" is reported as 125 mcg against the 100 mcg limit, with
+both numbers shown. Vitamin A and E IU convert differently by chemical form, so a
+mismatched unit skips the check and says so. A wrong conversion would produce a false
+all-clear on a toxicity ceiling, which is worse than no answer.
 
 **The checks never go silent.** An entity whose doses can't all be measured is still
 assessed on the part that can be. If the measurable portion alone exceeds the ceiling,
@@ -108,13 +117,13 @@ was incomplete, because silence reads as an all-clear.
 span *content*, not merely a new URL. Deduplicating by URL alone is not enough:
 generic drugs carry the same FDA-mandated wording under every manufacturer's label
 id, so one sentence reaches the pipeline under five distinct URLs. Counting those
-as five independent sources would be self-corroboration in disguise — in the very
+as five independent sources would be self-corroboration in disguise, in the very
 number used to rank findings by trustworthiness.
 
 **Ambiguity is surfaced, never guessed.** `"Vitamin B"` doesn't resolve to anything and
 doesn't pretend to. Two entities sharing an alias return `Ambiguous` with both
 candidates rather than silently picking one. `ALA` is deliberately absent from the
-abbreviation table — it means alpha-*lipoic* acid or alpha-*linolenic* acid depending
+abbreviation table. It means alpha-*lipoic* acid or alpha-*linolenic* acid depending
 on context, and picking one would be a guess.
 
 **Human review decisions are not overridden.** An interaction a reviewer marked
@@ -123,33 +132,88 @@ still accrues so the call can be revisited deliberately.
 
 ---
 
-## Status — measured, not claimed
+## Results: measured, not claimed
 
-**The system runs end to end on real data.** Six FDA drugs ingested (levothyroxine,
-warfarin, atorvastatin, omeprazole, ciprofloxacin, alendronate) plus a curated
-supplement registry: **149 entities, 631 aliases, 124 interactions, 214 evidence
-rows**, every one with a live citation. 193 tests.
+Every number below comes from a script in this repo, run against real data. The date
+says when it was last measured.
 
-| Graph, 2026-09-29 | |
+| | Result | How it was measured |
+|---|---|---|
+| Span verification, every stored quote vs today's live FDA label | **260 / 261** (the 1 is a real model edit, correctly rejected) | `python -m evals.run_span_eval recheck`, 2026-11-18 |
+| Timing-rule quotes vs live label | **7 / 7** | `python -m evals.run_span_eval timing`, 2026-11-18 |
+| Entity resolution, hand-written gold set | **144 / 144**, 0 wrong | `evals/run_resolution_eval.py`, CI gate |
+| Entity resolution, held out: 105 names from real NIH DSLD labels | 50 resolved, **0 wrong** | [`evals/HELDOUT.md`](evals/HELDOUT.md) v2 |
+| Interaction recall, independent gold set (NCCIH and FDA consumer pages) | **6 / 44 (13.6%)** | `evals/run_interaction_eval.py`, CI gate |
+| Tests | 232, no network or API calls | `pytest` |
+
+**Read the recall row as a coverage number.** The gold set comes from sources the
+pipeline never reads. 37 of the 38 misses are pairs whose drug label has not been
+ingested yet (cyclosporine, digoxin, simvastatin, and so on), and 1 is a name the
+registry does not hold. Recall grows by ingesting more labels. It is reported here
+because a safety tool should publish its miss rate, and the CI gate blocks any change
+that lowers it.
+
+### The knowledge graph
+
+Seven FDA drug labels ingested (levothyroxine, warfarin, sertraline, atorvastatin,
+omeprazole, ciprofloxacin, alendronate), plus a curated supplement registry and 30
+drug classes with membership from NLM RxClass.
+
+| Graph, 2026-11-18 | |
 |---|---|
-| Published | 122 (5 contraindicated, 38 major, 63 moderate, 15 minor, 1 theoretical) |
+| Entities | 755 (644 drugs, 44 nutrients, 34 herbs, 30 drug classes, 3 other) |
+| Aliases | 2,571, incl. RxNorm brand and salt names |
+| Published interactions | 154: 6 contraindicated, 52 major, 76 moderate, 19 minor, 1 theoretical |
 | Rejected at review | 2 |
-| With a supplement or food on one side | 20 (warfarin + vitamin K / ginkgo / garlic / CoQ10 / St John's Wort, sertraline + St John's Wort / tryptophan, calcium + alendronate, ...) |
-| Quarantined, not guessed | 266, mostly drug-class terms ("NSAIDs", "CYP3A4 inhibitors") |
+| Reached through a drug class | 32 (e.g. warfarin + ibuprofen, via "NSAIDs") |
+| With a supplement or food on one side | 20 (warfarin + vitamin K / ginkgo / garlic, sertraline + St John's Wort, ...) |
+| Evidence rows, each a verified verbatim quote | 270 |
+| Timing rules | 7 (levothyroxine, ciprofloxacin and alendronate against calcium, iron, zinc, magnesium) |
+| Upper intake limits | 15 nutrients, from NIH ODS |
+| Quarantined, never guessed | 167 unresolved names, 3 span failures |
 
-**Who reviewed it.** Every interaction was reviewed against its verbatim FDA quote by
-Claude, acting on the author's delegation. That is recorded on each row
-(`reviewed_by`, `reviewed_at`, `review_note`, and the original value of any corrected
-field), and the decision files are in [`data/reviews/`](data/reviews/). It is a careful
-review, **not a clinical one**. A pharmacist review of the major and contraindicated
-rows comes before any clinical use.
+### Why the model never judges
+
+| Disagreements recorded between extractions of the same pair | |
+|---|---|
+| Total | **228**, on 87 of 156 interactions |
+| Evidence grade | 101 |
+| Severity | 71 |
+| Direction | 56 |
+
+The model quotes its source almost perfectly and disagrees with itself constantly
+about severity and evidence strength. **That is the empirical case for the whole
+design**: trust the model for transcription, never for judgment. Detection is a
+database lookup, and every consequential claim went through review.
+
+### What the span failures were
+
+At ingestion time, 563 of 566 extracted quotes verified. All 3 failures were traced:
+
+- **Two were not model errors.** The ciprofloxacin label ends a sentence with a
+  period inside its own italic markup, and openFDA's text export renders that as
+  "reported ." The model quoted it as "reported." The verifier now ignores whitespace
+  before closing punctuation and after opening punctuation. Nothing else is forgiven,
+  and a test checks that words still cannot be joined.
+- **One was.** The model deleted "(See above)" from a levothyroxine quote. The check
+  still rejects it, as it should. The extraction prompt now tells the model to keep
+  cross-references or end the quote before them.
+
+### Extraction model, chosen by measurement (2026-08-31)
+
+One real FDA section, same prompt, all spans verified:
+
+| Model | Triples | Cost |
+|---|---|---|
+| Opus 5 | 49 | $0.27 |
+| Sonnet 5 (effort low) | 31 | $0.061 |
+| **Haiku 4.5** (chosen) | **51** | **$0.039** |
+
+Haiku found more interactions than Opus at a seventh of the cost, the opposite of the
+prediction. Extraction is a one-time cost per document; request time is a lookup with
+no model in it.
 
 ### Entity resolution, measured on text we did not write
-
-| Run | Result |
-|---|---|
-| Hand-written gold set, 143 cases incl. 22 must-not-resolve | 100%, 0 wrong |
-| Held-out: 105 ingredient names from real NIH DSLD labels | 50 resolved, **0 wrong**, ~86% recall on names the registry holds |
 
 The gold set was expanded from 21 to 139 cases *before* the resolver was changed, and
 scored 38.8% with 11 wrong answers at that point. The held-out run matters more than the
@@ -158,47 +222,26 @@ scored 38.8% with 11 wrong answers at that point. The held-out run matters more 
 identity, never spelling. A drug can never win a fuzzy match (escitalopram scored 91
 against citalopram), and a brand is accepted only if its ingredients are exactly one
 drug (RxNorm lists Caduet, which is atorvastatin plus amlodipine, as an atorvastatin
-brand). Details: [`evals/HELDOUT.md`](evals/HELDOUT.md).
+brand).
 
-### What the first real ingestion measured
+### Who reviewed it
 
-| Metric | Result | What it means |
-|---|---|---|
-| Span verification | **172 / 173 (99.4%)** | The model quotes source text almost perfectly |
-| Conflict records | **92** across 38 interactions | The model contradicts *itself* on judgment fields |
-| — by field | evidence grade 49, severity 22, direction 21 | Evidence grade is the least stable judgment |
-| Held for human review | 29 of 38 | Everything moderate-or-above, by design |
+Every interaction was reviewed against its verbatim FDA quote by Claude, acting on the
+author's delegation. That is recorded on each row (`reviewed_by`, `reviewed_at`,
+`review_note`, and the original value of any corrected field), and the decision files
+are in [`data/reviews/`](data/reviews/). It is a careful review, **not a clinical one**.
+A pharmacist review of the major and contraindicated rows comes before any clinical use.
 
-Those first two rows are the point. Reading four sections of one drug's label, the
-model transcribes near-perfectly and disagrees with itself constantly about
-severity and evidence strength. **That is the empirical case for the whole
-architecture**: trust the model for transcription, never for judgment. Detection
-is a database lookup; every consequential claim goes to a person.
+### Scope: what v1 does not do
 
-### Extraction model, chosen by measurement
-
-Measured on one real FDA section, all with 100% span verification:
-
-| Model | Triples | Cost | 200-drug build-out |
-|---|---|---|---|
-| Opus 5 | 49 | $0.27 | ~$190 |
-| Sonnet 5 (effort low) | 31 | $0.061 | ~$43 |
-| **Haiku 4.5** ← chosen | **51** | **$0.039** | **~$27** |
-
-Haiku found more interactions than Opus at a seventh of the cost. That was the
-opposite of the prediction; it is why the choice was measured rather than argued.
-
-Extraction is a one-time capital cost. Once a document is processed the graph
-serves unlimited users at essentially zero marginal cost, because request time is
-a Postgres lookup with no model in it.
-
-### Not built yet
-
-Recall against an independent, labelled interaction gold set is the metric that would
-justify a coverage claim, and that set does not exist yet. **No recall number is claimed
-here, and none should be inferred.** Also outstanding: drug classes as entities (they account for most
-of the quarantine), branded product expansion in the request path, an LLM parser for
-messy input.
+- **Coverage is seven drug labels.** A drug that has not been ingested has no
+  interactions in the graph. The checker then says it found none *among the compounds
+  it could identify*, never that a stack is safe.
+- **No branded-product expansion.** "Centrum Silver" is reported as not identified
+  rather than expanded into its ingredients.
+- **Regex input parser, no LLM parser.** Dose and unit parsing is deterministic.
+- **No generated explanations.** Findings show the verified label quote and nothing
+  written by a model at request time.
 
 ## Setup
 
@@ -209,7 +252,7 @@ cp .env.example .env    # then fill in DATABASE_URL and ANTHROPIC_API_KEY
 alembic upgrade head
 ```
 
-`DATABASE_URL` must name the driver explicitly — `postgresql+psycopg://...`, not
+`DATABASE_URL` must name the driver explicitly: `postgresql+psycopg://...`, not
 `postgresql://...`.
 
 ## Usage
@@ -267,7 +310,7 @@ size caps + rate limit on the API, no request logging.
 pytest -v && ruff check src tests evals
 ```
 
-207 tests. No test makes a network call or an API call — HTTP is mocked with
+232 tests. No test makes a network call or an API call. HTTP is mocked with
 `responses`, the Anthropic client with `MagicMock`. Tests run against in-memory
 SQLite; production is Postgres, and all column types are kept portable.
 
